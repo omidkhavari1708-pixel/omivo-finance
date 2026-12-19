@@ -2,6 +2,10 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 
+const teamUrl = process.env.VITE_SUPABASE_URL;
+const teamOrigin = teamUrl && /^https:\/\/[a-z0-9-]+\.supabase\.co\/?$/.test(teamUrl)
+  ? new URL(teamUrl).origin : '';
+
 export default defineConfig({
   base: './',
   preview: { allowedHosts: process.env.CODEX_PREVIEW_HOST ? [process.env.CODEX_PREVIEW_HOST] : [] },
@@ -14,7 +18,7 @@ export default defineConfig({
         tag: 'meta',
         attrs: {
           'http-equiv': 'Content-Security-Policy',
-          content: "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' blob: data:; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'none'",
+          content: `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' blob: data:; connect-src 'self' ${teamOrigin}; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'none'`,
         },
         injectTo: 'head-prepend',
       }],
@@ -31,8 +35,8 @@ export default defineConfig({
         name: 'اُمیوو فایننس',
         short_name: 'اُمیوو',
         display: 'standalone',
-        background_color: '#101016',
-        theme_color: '#101016',
+        background_color: '#101010',
+        theme_color: '#101010',
         icons: [
           { src: 'icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
           { src: 'icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
@@ -41,7 +45,7 @@ export default defineConfig({
       },
       workbox: {
         clientsClaim: true,
-        globPatterns: ['**/*.{js,mjs,css,html,png,woff2,webmanifest}'],
+        globPatterns: ['**/*.{js,mjs,css,html,png,webp,woff2,webmanifest}'],
         navigateFallback: 'index.html',
         maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
       },

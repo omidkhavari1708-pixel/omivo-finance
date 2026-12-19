@@ -11,6 +11,7 @@
     "test:browser": "node tests/browser.mjs"
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.120.1",
     "dexie": "^4.2.1",
     "fflate": "^0.8.2",
     "jspdf": "^4.2.1",

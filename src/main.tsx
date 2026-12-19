@@ -10,8 +10,10 @@ import { EntryDetails, EntryForm, FilePreview, NewChoices } from './EntryForms';
 import { CloseMonth, Invoices, PasswordDialog, Reports, SettingsPage, Transactions } from './Pages';
 import { audit, balanceInput, balances, clearDateCache, freshLedger, impactedClosed, longDate, monthLabel, monthOf, normalize, number, summarize, today, type Attachment, type Entry, type Kind, type Ledger, type Settings } from './model';
 import { Brand, Dialog, Empty, ErrorText, Field, FormActions, MonthControl } from './ui';
-import { changePassword, commit, download, inspectVault, makeBackup, onRemoteLock, readFile, restoreBackup, signalLock, startVault, unlockVault, validateBackup, wipe, type NewFile, type Session } from './vault';
+import { changePassword, commit, download, inspectVault, makeBackup, onRemoteLock, readFile, restoreBackup, rememberVault, forgetVault, resumeVault, signalLock, startVault, unlockVault, validateBackup, wipe, type NewFile, type Session } from './vault';
 import { restoreLocalFont } from './font';
+import { Team } from './Team';
+import workshopImage from './assets/workshop.webp';
 import './style.css';
 
 const nav = {
@@ -34,11 +36,12 @@ const route = (): View => {
 const issueText = (issue: unknown) => issue instanceof Error ? issue.message : 'انجام عملیات ممکن نشد.';
 
 function Auth({ exists, onAccess, onClose, onRestore }: {
-  exists: boolean; onAccess: (name: string, password: string, opening: number) => Promise<void>; onClose: () => void; onRestore?: () => void;
+  exists: boolean; onAccess: (name: string, password: string, opening: number, remember: boolean) => Promise<void>; onClose: () => void; onRestore?: () => void;
 }) {
   const [name, setName] = useState('');
   const [password, setPassword] = useState('');
   const [again, setAgain] = useState('');
+  const [remember, setRemember] = useState(false);
   const [opening, setOpening] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -49,12 +52,13 @@ function Auth({ exists, onAccess, onClose, onRestore }: {
     const amount = !exists && opening.trim() ? balanceInput(opening) : 0;
     if (!Number.isSafeInteger(amount)) return setError('ماندهٔ افتتاحیه را به تومان وارد کنید.');
     setBusy(true); setError('');
-    try { await onAccess(name.trim(), password, amount); }
+    try { await onAccess(name.trim(), password, amount, remember); }
     catch (issue) { setError(issueText(issue)); }
     finally { setBusy(false); }
   }
   return <Dialog title={exists ? 'بازکردن قفل دفتر' : 'راه‌اندازی دفتر مالی'} onClose={() => !busy && onClose()}>
     <form className="form" onSubmit={submit}>
+      <div className="login-art"><img className="workshop-art" src={workshopImage} alt="" /></div>
       {!exists && <Field label="نام مسئول"><input required value={name} onChange={event => setName(event.target.value)} maxLength={100} autoComplete="name" /></Field>}
       <Field label="گذرواژه"><input type="password" required value={password} onChange={event => setPassword(event.target.value)} autoComplete={exists ? 'current-password' : 'new-password'} /></Field>
       {!exists && <>
@@ -62,6 +66,8 @@ function Auth({ exists, onAccess, onClose, onRestore }: {
         <Field label="تکرار گذرواژه"><input type="password" required value={again} onChange={event => setAgain(event.target.value)} autoComplete="new-password" /></Field>
         <p className="muted">گذرواژه کلید دسترسی به داده‌های رمزنگاری‌شده است. در صورت فراموشی، بازیابی داده‌ها ممکن نیست. برای انتقال یا بازیابی دفتر، نسخهٔ پشتیبان تهیه کنید.</p>
       </>}
+      <label className="remember-entry"><input type="checkbox" checked={remember} onChange={event => setRemember(event.target.checked)} />مرا در این دستگاه به خاطر بسپار</label>
+      {remember && <p className="muted">تا ۳۰ روز در این مرورگر. برای دستگاه مشترک، این گزینه را خاموش بگذار.</p>}
       <ErrorText text={error} />
       {onRestore && <button className="text-button" type="button" disabled={busy} onClick={onRestore}><Upload size={17} /> بازیابی دفتر از پشتیبان</button>}
       <FormActions busy={busy} onClose={onClose}>{exists ? 'بازکردن قفل' : 'ساخت دفتر مالی'}</FormActions>
@@ -114,6 +120,7 @@ function App() {
   const [modal, setModal] = useState<Modal | null>(null);
   const [prompt, setPrompt] = useState<Prompt>();
   const promptRef = useRef<Prompt | undefined>(undefined);
+  const [rememberedUntil, setRememberedUntil] = useState<number>();
   const [toast, setToast] = useState('');
   const [storageError, setStorageError] = useState('');
   const [backupBusy, setBackupBusy] = useState(false);
@@ -129,7 +136,15 @@ function App() {
   const tell = useCallback((message: string) => setToast(message), []);
   useEffect(() => {
     void restoreLocalFont().catch(() => undefined);
-    void inspectVault().then(setExists).catch(() => setStorageError('ذخیره‌سازی محلی این مرورگر در دسترس نیست.'));
+    void resumeVault().catch(() => undefined).then(restored => {
+      if (restored) {
+        setRememberedUntil(restored.until);
+        sessionRef.current = restored.session;
+        setSession(restored.session);
+        setTheme(restored.session.ledger.settings.theme);
+      }
+      return inspectVault();
+    }).then(setExists).catch(() => setStorageError('ذخیره‌سازی محلی این مرورگر در دسترس نیست.'));
     const listener = () => setView(route());
     window.addEventListener('hashchange', listener);
     const tick = () => setDay(today());
@@ -147,7 +162,7 @@ function App() {
   }, [currentMonth]);
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
-    document.querySelector('meta[name=theme-color]')?.setAttribute('content', theme === 'dark' ? '#101016' : '#f5f2fb');
+    document.querySelector('meta[name=theme-color]')?.setAttribute('content', theme === 'dark' ? '#101010' : '#f3f3f3');
     try { localStorage.setItem('omivo-theme', theme); } catch { /* appearance is optional */ }
   }, [theme]);
   const changeSession = useCallback((next: Session | undefined) => {
@@ -180,6 +195,8 @@ function App() {
     setModal(null);
     changeSession(undefined);
     clearDateCache();
+    setRememberedUntil(undefined);
+    void forgetVault().catch(() => undefined);
     setExists(true);
     setToast('');
     if (broadcast) signalLock();
@@ -187,6 +204,19 @@ function App() {
   useEffect(() => onRemoteLock(() => lock(false)), [lock]);
   useEffect(() => {
     if (!session) return;
+    if (rememberedUntil) {
+      const checkExpiry = () => { if (Date.now() >= rememberedUntil) lock(); };
+      // Browser timers are capped below 30 days and may pause when the tab is hidden.
+      const expiryCheck = window.setInterval(checkExpiry, 30000);
+      window.addEventListener('focus', checkExpiry);
+      document.addEventListener('visibilitychange', checkExpiry);
+      checkExpiry();
+      return () => {
+        clearInterval(expiryCheck);
+        window.removeEventListener('focus', checkExpiry);
+        document.removeEventListener('visibilitychange', checkExpiry);
+      };
+    }
     const interval = session.ledger.settings.timeout * 60000;
     let last = Date.now();
     let timer: ReturnType<typeof setTimeout>;
@@ -208,7 +238,7 @@ function App() {
       document.removeEventListener('visibilitychange', check);
       window.removeEventListener('focus', check);
     };
-  }, [session, lock]);
+  }, [session, lock, rememberedUntil]);
   function ask(title: string, text: string, label = 'تأیید', danger = false) {
     return new Promise<boolean>(resolve => {
       const next = { title, text, label, danger, resolve };
@@ -384,7 +414,7 @@ function App() {
       <header className="page-header">
         <div><p className="eyebrow"><CalendarDays size={15} />{longDate(day)}</p><h1>{nav[view].title}</h1>
           <p className="page-subtitle">{view === 'home' ? session ? 'دفتر مالی ' + ledger.settings.unit + ' · ' + ledger.settings.name : 'دفتر مالی واحد گلدوزی' : ledger.settings.unit}</p></div>
-        <div className="header-controls">
+        <div className="header-controls"><button type="button" className="button secondary" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? 'حالت روز' : 'حالت شب'}</button><a className="button secondary" href="?mode=team">دفتر مشترک</a>
           {view !== 'settings' && <MonthControl value={month} onChange={setMonth} initial={currentMonth} />}
           <button className="button secondary header-lock" disabled={exists === undefined || Boolean(storageError)} onClick={() => session ? lock() : access()}>
             {session ? <LockKeyhole size={17} /> : <UnlockKeyhole size={17} />}{session ? 'قفل دفتر' : exists ? 'بازکردن قفل' : 'راه‌اندازی دفتر'}</button>
@@ -414,8 +444,9 @@ function App() {
       <button className="text-button" onClick={() => void updateServiceWorker(true)}>به‌روزرسانی</button><button className="icon-btn" onClick={() => setUpdateAvailable(false)} aria-label="بعداً"><X size={16} /></button></div>}
     {modal?.type === 'auth' && <Auth exists={Boolean(exists)} onClose={() => { queued.current = null; closeModal(); }}
       onRestore={!exists ? () => { queued.current = null; setModal({ type: 'restore' }); } : undefined}
-      onAccess={async (name, pass, opening) => {
+      onAccess={async (name, pass, opening, remember) => {
         const next = exists ? await unlockVault(pass) : await startVault(pass, name, opening);
+        setRememberedUntil(remember ? await rememberVault(next) : undefined);
         changeSession(next); setExists(true); closeModal();
         const action = queued.current; queued.current = null; action?.();
         tell(exists ? 'قفل دفتر باز شد.' : 'دفتر مالی آماده است.');
@@ -427,7 +458,7 @@ function App() {
       if (previous) download(previous, 'omivo-before-restore-' + today() + '.omivo');
       const next = await restoreBackup(candidate, old);
       if (old && sessionRef.current !== old) return;
-      changeSession(next); setExists(true); closeModal(); show('home'); tell('دفتر مالی بازیابی شد.');
+      setRememberedUntil(undefined); changeSession(next); setExists(true); closeModal(); show('home'); tell('دفتر مالی بازیابی شد.');
     }} />}
     {session && modal?.type === 'new' && <Dialog title="ثبت تراکنش جدید" onClose={closeModal}><NewChoices onChoose={kind => setModal({ type: 'entry', kind })} /></Dialog>}
     {session && modal?.type === 'entry' && <EntryForm key={modal.entry?.id ?? modal.kind} kind={modal.kind} entry={modal.entry} ledger={ledger} onClose={closeModal} onSave={saveEntry} />}
@@ -447,7 +478,7 @@ function App() {
     {session && modal?.type === 'password' && <PasswordDialog onClose={closeModal} onSave={async (before, after) => {
       const source = getSession();
       const next = await changePassword(source, before, after);
-      if (sessionRef.current === source) { changeSession(next); closeModal(); tell('گذرواژه تغییر کرد.'); }
+      if (sessionRef.current === source) { setRememberedUntil(undefined); changeSession(next); closeModal(); tell('گذرواژه تغییر کرد.'); }
     }} />}
     {prompt && <Dialog title={prompt.title} onClose={() => finishPrompt(false)}><div className="form">
       <p className="prompt-text">{prompt.text}</p><div className="form-actions"><button className="button secondary" onClick={() => finishPrompt(false)}>انصراف</button>
@@ -455,4 +486,4 @@ function App() {
   </div>;
 }
 
-createRoot(document.getElementById('root')!).render(<App />);
+createRoot(document.getElementById('root')!).render(new URLSearchParams(location.search).get('mode') === 'team' ? <Team /> : <App />);

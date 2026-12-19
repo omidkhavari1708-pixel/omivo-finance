@@ -5,4 +5,5 @@ dist/
 .env*
 playwright-report/
 test-results/
-/src/assets/pinar.woff2
+
+/.agents/skills/

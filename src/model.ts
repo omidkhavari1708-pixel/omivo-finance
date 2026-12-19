@@ -5,7 +5,7 @@ export const kinds: Record<Kind, string> = {
 };
 export const methods = ['نقدی', 'کارت‌به‌کارت', 'انتقال بانکی', 'سایر'];
 export const months = ['فروردین', 'اردیبهشت', 'خرداد', 'تیر', 'مرداد', 'شهریور', 'مهر', 'آبان', 'آذر', 'دی', 'بهمن', 'اسفند'];
-export const colors = ['#a285ff', '#6d99ff', '#65c9d1', '#dc88ed', '#f1a86c', '#8883ba'];
+export const colors = ['#d7d7d7', '#999999', '#707070', '#f0f0f0', '#b5b5b5', '#535353'];
 
 export interface Item { name: string; quantity: number; unit: string; price: number }
 export interface Attachment { id: string; name: string; mime: string; size: number }

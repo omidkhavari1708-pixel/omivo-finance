@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import { Activity, ArrowDownLeft, ArrowLeft, ArrowUpRight, ChartNoAxesCombined, FileText, History, ListChecks, LockKeyhole, Plus, ReceiptText, Wallet } from 'lucide-react';
 import { categoryName, colors, dateLabel, kinds, monthLabel, monthLength, money, nearbyMonth, number, persian, signed, summarize, type Entry, type Kind, type Ledger } from './model';
 import { Empty, kindIcons } from './ui';
+import workshopImage from './assets/workshop.webp';
 
 function useCanvas(draw: (ctx: CanvasRenderingContext2D, width: number, height: number) => void) {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -25,33 +26,6 @@ function useCanvas(draw: (ctx: CanvasRenderingContext2D, width: number, height: 
     return () => observer.disconnect();
   }, [draw]);
   return ref;
-}
-function HeroRings() {
-  const ref = useCanvas((ctx, width, height) => {
-    const ringGradient = ctx.createLinearGradient(0, height, width, 15);
-    ringGradient.addColorStop(0, 'rgba(116,155,255,.03)');
-    ringGradient.addColorStop(.28, 'rgba(156,139,255,.35)');
-    ringGradient.addColorStop(.65, 'rgba(222,198,255,.48)');
-    ringGradient.addColorStop(1, 'rgba(206,183,255,.02)');
-    ctx.strokeStyle = ringGradient;
-    for (let ring = 0; ring < 20; ring++) {
-      ctx.beginPath();
-      for (let step = 0; step <= 180; step++) {
-        const angle = step / 180 * Math.PI * 2;
-        const radiusX = (width * .20 + ring * width * .010);
-        const radiusY = (height * .17 + ring * height * .013);
-        const phase = angle + ring * .025;
-        const px = Math.cos(phase) * radiusX + Math.sin(2 * phase) * radiusX * .09;
-        const py = Math.sin(phase) * radiusY + Math.cos(2 * phase) * radiusY * .13;
-        const x = width * .49 + px * .83 + py * .55 + ring * width * .002;
-        const y = height * .50 - px * .40 + py * .84;
-        if (step === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-      }
-      ctx.lineWidth = ring % 4 === 0 ? 1 : .65;
-      ctx.stroke();
-    }
-  });
-  return <canvas ref={ref} className="hero-rings" aria-hidden="true" />;
 }
 function Chart({ rows, past, month, prev }: { rows: Entry[]; past: Entry[]; month: string; prev: string }) {
   const length = monthLength(month);
@@ -85,13 +59,13 @@ function Chart({ rows, past, month, prev }: { rows: Entry[]; past: Entry[]; mont
       if (fill) {
         ctx.lineTo(3, height); ctx.lineTo(width - 3, height); ctx.closePath();
         const gradient = ctx.createLinearGradient(0, 0, 0, height);
-        gradient.addColorStop(0, '#9d78ff50');
-        gradient.addColorStop(1, '#9d78ff06');
+        gradient.addColorStop(0, '#8a8a8a50');
+        gradient.addColorStop(1, '#8a8a8a06');
         ctx.fillStyle = gradient; ctx.fill();
       }
     };
-    if (past.length) draw(before, '#6994d9', false);
-    if (rows.length) draw(current, '#ad8cff', true);
+    if (past.length) draw(before, '#909090', false);
+    if (rows.length) draw(current, '#9b9b9b', true);
   });
   return <div className="chart" role="img" aria-label={`هزینهٔ ماه جاری ${money(current.at(-1) ?? 0)}، هزینهٔ ماه قبل ${money(before.at(-1) ?? 0)}`}>
     <div className="chart-axis" aria-hidden="true">{labels.map((value, index) => <span key={index}>{!rows.length && !past.length ? (index === 4 ? '۰' : '—') : format(value)}</span>)}</div>
@@ -144,7 +118,7 @@ export function Dashboard({ ledger, month, mode, balances, onRegister, onNavigat
   return <div className="dashboard stack">
     <div className="overview-grid">
       <section className="balance-card" aria-label="موجودی تنخواه">
-        <HeroRings />
+        <img className="workshop-art balance-art" src={workshopImage} alt="" />
         <div className="balance-top"><span className="balance-icon"><Wallet size={22} strokeWidth={1.7} /></span><span>موجودی تنخواه</span></div>
         <div className="balance-value"><strong className={summary.closing < 0 ? 'balance-negative' : ''}>{locked ? '••••••' : number(summary.closing)}</strong>{!locked && <span>تومان</span>}</div>
         <div className="balance-meta"><span className="balance-date">{monthLabel(month)}</span><i />{locked ? 'دفتر قفل است' : summary.closing < 0 ? 'موجودی منفی' : ledger.periods[month]?.closed ? 'دورهٔ بسته' : 'ماندهٔ دوره'}</div>

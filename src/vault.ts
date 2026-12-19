@@ -3,7 +3,7 @@ import { allowedLedger, attachmentList, audit, fileLimit, fileMime, freshLedger,
 
 interface Cipher { iv: Uint8Array<ArrayBuffer>; data: ArrayBuffer }
 interface Header { salt: Uint8Array<ArrayBuffer>; iterations: number; key: Cipher }
-interface Meta extends Cipher { id: 'ledger'; revision: string; header: Header }
+interface Meta extends Cipher { id: 'ledger'; revision: string; header: Header; remembered?: { key: CryptoKey; until: number } }
 interface StoredFile extends Cipher { id: string }
 export interface Session { ledger: Ledger; key: CryptoKey; revision: string }
 export interface NewFile { meta: Attachment; bytes: ArrayBuffer }
@@ -101,6 +101,24 @@ export async function unlockVault(password: string): Promise<Session> {
     return { ledger: await openLedger(key, record), key, revision: record.revision };
   } finally { new Uint8Array(raw).fill(0); }
 }
+export async function rememberVault(session: Session) {
+  const until = Date.now() + 30 * 86400000;
+  await db.transaction('rw', db.meta, async () => {
+    const current = await requireRevision(session.revision);
+    await db.meta.put({ ...current, remembered: { key: session.key, until } });
+  });
+  return until;
+}
+export async function forgetVault() {
+  await db.meta.update('ledger', { remembered: undefined });
+}
+export async function resumeVault(): Promise<{ session: Session; until: number } | undefined> {
+  const record = await db.meta.get('ledger');
+  const saved = record?.remembered;
+  if (!record || !saved) return;
+  if (saved.until <= Date.now()) { await forgetVault(); return; }
+  return { session: { ledger: await openLedger(saved.key, record), key: saved.key, revision: record.revision }, until: saved.until };
+}
 async function requireRevision(revision: string) {
   const current = await db.meta.get('ledger');
   if (!current || revision !== current.revision) {
@@ -132,7 +150,7 @@ export async function changePassword(session: Session, previous: string, next: s
     const revision = uuid();
     await db.transaction('rw', db.meta, async () => {
       const current = await requireRevision(session.revision);
-      await db.meta.put({ ...current, header, revision });
+      await db.meta.put({ ...current, header, revision, remembered: undefined });
     });
     signalLock();
     return { ...session, revision };
