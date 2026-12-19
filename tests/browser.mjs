@@ -1,0 +1,213 @@
+import assert from 'node:assert/strict';
+import { readFile as readDisk, mkdir } from 'node:fs/promises';
+import { chromium } from 'playwright-core';
+import { existsSync } from 'node:fs';
+import { PDFDocument } from 'pdf-lib';
+const base = process.env.OMIVO_TEST_URL || 'http://127.0.0.1:3000/';
+const folder = process.env.OMIVO_TEST_ARTIFACTS || 'test-results';
+const executablePath = process.env.OMIVO_CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined);
+await mkdir(folder, { recursive: true });
+const browser = await chromium.launch({ executablePath, args: ['--no-sandbox', '--disable-dev-shm-usage'] });
+const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, acceptDownloads: true });
+const page = await context.newPage();
+page.setDefaultTimeout(9000);
+const errors = [];
+page.on('pageerror', error => errors.push(error.message));
+const dialog = () => page.getByRole('dialog').last();
+const desktopNavigation = page.getByRole('navigation', { name: 'ناوبری اصلی' });
+const open = name => desktopNavigation.getByRole('button', { name, exact: true }).click();
+const click = name => dialog().getByRole('button', { name, exact: true }).click();
+const visible = async (target) => target.waitFor({ state: 'visible', timeout: 12000 });
+const download = async (trigger, filename) => {
+  const event = page.waitForEvent('download', { timeout: 20000 });
+  await trigger();
+  const file = await event;
+  assert.equal(await file.failure(), null);
+  await file.saveAs(folder + '/' + filename);
+  return file;
+};
+
+try {
+  await page.goto(base);
+  await visible(page.getByRole('heading', { name: 'نمای کلی', exact: true }));
+  await page.evaluate(() => document.fonts.ready);
+  await page.screenshot({path:folder + '/desktop-final.png', fullPage:true});
+  assert.equal(await page.evaluate(() => document.fonts.check('700 18px OmivoDefault')), true);
+  await page.getByRole('button', { name: 'ثبت تنخواه', exact: true }).click();
+  await dialog().getByLabel('نام مسئول').fill('کاربر آزمایشی');
+  await dialog().getByLabel('گذرواژه', { exact: true }).fill('omivo-test-password1');
+  await dialog().getByLabel('تکرار گذرواژه', { exact: true }).fill('omivo-test-password1');
+  await click('ساخت دفتر مالی');
+  await visible(dialog().getByRole('heading', {name:'دریافت تنخواه'}));
+  await dialog().getByLabel('عنوان یا علت').fill('تنخواه آزمایش');
+  await dialog().getByLabel('مبلغ (تومان)').fill('۲۵۰٬۰۰۰');
+  await click('ثبت تراکنش');
+  await visible(page.getByText('تراکنش ثبت شد.', { exact: true }));
+  assert.match(await page.locator('.balance-value').textContent(), /۲۵۰٬۰۰۰/);
+
+  console.log('Checked intake');
+  await page.getByRole('button', { name: 'ثبت هزینه', exact: true }).click();
+  await dialog().getByLabel('عنوان هزینه').fill('نخ تست');
+  await dialog().getByLabel('دسته‌بندی', { exact: true }).selectOption('cat-0');
+  await click('افزودن قلم');
+  await dialog().getByLabel('نام قلم ۱').fill('نخ');
+  await dialog().getByLabel('تعداد', { exact: true }).fill('۲');
+  await dialog().getByLabel('قیمت واحد').fill('۲۰٬۰۰۰');
+  assert.equal(await dialog().getByLabel('مبلغ (تومان)').inputValue(), '۴۰٬۰۰۰');
+  const source = await PDFDocument.create();
+  source.addPage();
+  const raw = await source.save();
+  await dialog().locator('input[type=file]').first().setInputFiles([
+    { name: 'اصل-فاکتور.png', mimeType:'image/png', buffer: await readDisk(new URL('../public/icon-192.png', import.meta.url)) },
+    { name: 'test-invoice.pdf', mimeType:'application/pdf', buffer: Buffer.from(raw) },
+  ]);
+  await visible(dialog().getByText('test-invoice.pdf', {exact:true}));
+  await click('ثبت تراکنش');
+  await page.waitForFunction(() => document.querySelector('.balance-value')?.textContent?.includes('۲۱۰٬۰۰۰'));
+
+  console.log('Checked expense');
+  await open('فاکتورها');
+  await visible(page.getByRole('heading', { name:'آرشیو فاکتورها' }));
+  await page.getByRole('button', { name:'اصل-فاکتور.png', exact:true }).click();
+  await visible(dialog().getByRole('img', { name: 'اصل-فاکتور.png' }));
+  await click('بزرگ‌نمایی تصویر');
+  await download(() => click('دانلود فایل اصلی'), 'invoice.png');
+  await click('بستن');
+  await click('test-invoice.pdf');
+  await dialog().locator('canvas').waitFor();
+  await page.waitForFunction(() => document.querySelector('.file-pdf canvas')?.width > 301);
+  await click('بستن');
+  await click('بستن');
+  await page.getByRole('button', { name:'اصل-فاکتور.png', exact:true }).click();
+  await click('حذف پیوست');
+  await click('حذف پیوست');
+  await visible(dialog().getByRole('heading', {name:'نخ تست'}));
+  await visible(dialog().getByRole('button', {name:'test-invoice.pdf',exact:true}));
+  assert.equal(await dialog().getByText('اصل-فاکتور.png', {exact:true}).count(), 0);
+
+  await click('ویرایش تراکنش');
+  await dialog().getByLabel('عنوان هزینه').fill('نخ ویرایش‌شده');
+  await click('ذخیرهٔ تغییرات');
+  await click('ذخیرهٔ ویرایش');
+  await visible(page.getByText('تغییرات ذخیره شد.', {exact:true}));
+
+  console.log('Checked invoice');
+  await open('تراکنش‌ها');
+  await page.getByRole('button', { name:'ثبت تراکنش', exact:true }).last().click();
+  await click('برگشت وجه');
+  await dialog().getByLabel('عنوان یا علت').fill('برگشت وجه آزمایش');
+  await dialog().getByLabel('مبلغ (تومان)').fill('۱۰٬۰۰۰');
+  await click('ثبت تراکنش');
+  await visible(page.getByRole('button', {name:'برگشت وجه آزمایش', exact:false}).first());
+
+  const depositButton = page.getByRole('button', {name:'تنخواه آزمایش دریافت تنخواه', exact:true});
+  await depositButton.click();
+  await click('ویرایش تراکنش');
+  await dialog().getByLabel('مبلغ (تومان)').fill('۲۶۰٬۰۰۰');
+  await click('ذخیرهٔ تغییرات');
+  await click('ذخیرهٔ ویرایش');
+  await visible(page.getByText('تغییرات ذخیره شد.', {exact:true}));
+
+  console.log('Checked transactions');
+  await open('گزارش‌ها');
+  await page.getByRole('button', {name:'بستن حساب ماه',exact:true}).click();
+  await dialog().getByLabel('موجودی واقعی (تومان)').fill('۲۳۰٬۰۰۰');
+  await click('تأیید و بستن حساب');
+  await visible(page.getByText('بسته‌شده', {exact:true}));
+  await download(() => page.getByRole('button', {name:'PDF',exact:true}).click(), 'report.pdf');
+  assert.equal((await PDFDocument.load(await readDisk(folder + '/report.pdf'))).getPageCount(), 1);
+  await page.pdf({ path: folder + '/print-a4.pdf', preferCSSPageSize: true });
+  await download(() => page.getByRole('button', {name:'Excel',exact:true}).click(), 'report.xlsx');
+  await download(() => page.getByRole('button', {name:'CSV',exact:true}).click(), 'report.csv');
+  await page.getByLabel('افزودن فاکتورها به خروجی').check();
+  await download(() => page.getByRole('button', {name:'PDF',exact:true}).click(), 'with-receipts.pdf');
+  assert.equal((await PDFDocument.load(await readDisk(folder + '/with-receipts.pdf'))).getPageCount(), 2);
+
+  await open('تراکنش‌ها');
+  await depositButton.click();
+  await click('ویرایش تراکنش');
+  await dialog().getByLabel('مبلغ (تومان)').fill('۲۸۰٬۰۰۰');
+  await click('ذخیرهٔ تغییرات');
+  await click('ذخیرهٔ ویرایش');
+  await visible(dialog().getByRole('heading', {name:'اصلاح دوره‌های بسته'}));
+  await click('تأیید و بازگشایی');
+  await visible(page.getByText('تغییرات ذخیره شد.', {exact:true}));
+  await open('گزارش‌ها');
+  await visible(page.getByRole('button', {name:'بستن حساب ماه',exact:true}));
+
+  console.log('Checked exports');
+  await open('تنظیمات');
+  await page.getByRole('button', {name:'تغییر گذرواژه',exact:true}).click();
+  await dialog().getByLabel('گذرواژهٔ فعلی', {exact:true}).fill('omivo-test-password1');
+  await dialog().getByLabel('گذرواژهٔ جدید', {exact:true}).fill('omivo-test-password2');
+  await dialog().getByLabel('تکرار گذرواژهٔ جدید', {exact:true}).fill('omivo-test-password2');
+  await click('تغییر گذرواژه');
+  await visible(page.getByText('گذرواژه تغییر کرد.', {exact:true}));
+  await download(() => page.getByRole('button', {name:'تهیهٔ پشتیبان',exact:true}).first().click(), 'ledger.omivo');
+  const backupText = await readDisk(folder + '/ledger.omivo', 'utf8');
+  assert.equal(backupText.includes('تنخواه آزمایش'), false);
+  assert.equal(backupText.includes('omivo-test-password2'), false);
+
+  await page.getByRole('button', {name:'قفل دفتر',exact:true}).last().click();
+  assert.equal(await page.getByText('گذرواژه تغییر کرد.', {exact:true}).count(), 0);
+  await page.reload();
+  await page.getByRole('button', {name:'بازکردن قفل',exact:true}).last().click();
+  await dialog().getByLabel('گذرواژه', {exact:true}).fill('omivo-test-password1');
+  await click('بازکردن قفل');
+  await visible(dialog().getByRole('alert'));
+  await dialog().getByLabel('گذرواژه', {exact:true}).fill('omivo-test-password2');
+  await click('بازکردن قفل');
+  await visible(page.getByText('قفل دفتر باز شد.', {exact:true}));
+  await open('خانه');
+  await page.waitForFunction(() => document.querySelector('.balance-value')?.textContent?.includes('۲۵۰٬۰۰۰'));
+  await page.screenshot({path:folder + '/desktop-populated.png',fullPage:true});
+
+  await open('تراکنش‌ها');
+  await page.getByRole('button', {name:'برگشت وجه آزمایش برگشت وجه',exact:true}).click();
+  await click('حذف تراکنش');
+  await click('حذف تراکنش');
+  await visible(page.getByText('تراکنش حذف شد.', {exact:true}));
+  assert.equal(await page.getByRole('button', {name:'برگشت وجه آزمایش برگشت وجه',exact:true}).count(), 0);
+  const reopened = await context.newPage();
+  await page.close();
+  await reopened.goto(base);
+  await visible(reopened.getByRole('button', {name:'بازکردن قفل',exact:true}).last());
+  await reopened.close();
+
+  console.log('Checked restore');
+  const device = await browser.newContext({ viewport: {width:390,height:844}, isMobile:true, hasTouch:true, acceptDownloads:true });
+  const mobile = await device.newPage();
+  mobile.on('pageerror', error => errors.push(error.message));
+  await mobile.goto(base);
+  await mobile.getByRole('navigation', {name:'ناوبری موبایل'}).getByRole('button',{name:'ثبت جدید'}).click();
+  await mobile.getByRole('dialog').getByRole('button',{name:'بازیابی دفتر از پشتیبان'}).click();
+  await mobile.getByLabel('فایل پشتیبان اُمیوو').setInputFiles(folder + '/ledger.omivo');
+  await mobile.getByLabel('گذرواژهٔ فایل پشتیبان').fill('omivo-test-password2');
+  await mobile.getByRole('button',{name:'اعتبارسنجی فایل'}).click();
+  await visible(mobile.getByText('فایل پشتیبان معتبر است',{exact:true}));
+  await mobile.getByRole('button',{name:'تأیید و بازیابی'}).click();
+  await mobile.waitForFunction(() => document.querySelector('.balance-value')?.textContent?.includes('۲۵۰٬۰۰۰'));
+  await mobile.evaluate(() => document.fonts.ready);
+  assert.deepEqual(await mobile.evaluate(() => [window.innerWidth, document.documentElement.scrollWidth]), [390,390]);
+  await mobile.screenshot({path:folder+'/mobile-final.png',fullPage:true});
+  await mobile.waitForFunction(async () => (await navigator.serviceWorker.getRegistration())?.active?.state === 'activated');
+  await mobile.waitForFunction(() => Boolean(navigator.serviceWorker.controller));
+  await device.setOffline(true);
+  await mobile.reload();
+  await visible(mobile.getByRole('heading',{name:'نمای کلی',exact:true}));
+  await mobile.getByRole('button',{name:'بازکردن دفتر',exact:true}).click();
+  await mobile.getByRole('dialog').getByLabel('گذرواژه',{exact:true}).fill('omivo-test-password2');
+  await mobile.getByRole('dialog').getByRole('button',{name:'بازکردن قفل',exact:true}).click();
+  await mobile.waitForFunction(() => document.querySelector('.balance-value')?.textContent?.includes('۲۵۰٬۰۰۰'));
+  await mobile.getByRole('navigation',{name:'ناوبری موبایل'}).getByRole('button',{name:'تراکنش‌ها',exact:true}).click();
+  await mobile.getByRole('button',{name:'نخ ویرایش‌شده هزینه',exact:true}).click();
+  await mobile.getByRole('dialog').getByRole('button',{name:'test-invoice.pdf',exact:true}).click();
+  await mobile.waitForFunction(() => document.querySelector('.file-pdf canvas')?.width > 301);
+  assert.deepEqual(errors, []);
+  console.log('PASS: setup, encrypted persistence, Persian entry, item totals, image and PDF invoice, downloads, edits and deletion, refund, closed-period reopening, password rotation, backup and restore, mobile RTL, and offline PDF preview.');
+} catch (error) {
+  console.error(error);
+  try { await page.screenshot({path:folder + '/failed.png',fullPage:true}); } catch {}
+  console.error('Browser errors:', errors);
+  process.exitCode = 1;
+} finally { await browser.close(); }

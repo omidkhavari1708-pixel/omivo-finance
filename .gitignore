@@ -1,0 +1,8 @@
+node_modules/
+dist/
+*.omivo
+*.omivo-backup
+.env*
+playwright-report/
+test-results/
+/src/assets/pinar.woff2
