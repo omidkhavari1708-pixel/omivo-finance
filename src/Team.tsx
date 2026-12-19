@@ -62,7 +62,7 @@ export function Team() {
   const [until,setUntil] = useState('');
   const [day,setDay] = useState(today);
   const [receipt,setReceipt] = useState<string>();
-  const pending = useRef<string | undefined>(undefined);
+  const pending = useRef<{ id: string; payload: string } | undefined>(undefined);
   const photoRequest = useRef(0);
   const [light,setLight] = useState(() => localStorage.getItem('omivo-theme') === 'light');
   useEffect(() => {
@@ -82,7 +82,7 @@ export function Team() {
     if (user) void loadTeam().then(value => {
       if (current) { setTeam(value); setError(''); }
     }).catch(() => { if(current) setError('دفتر مشترک در دسترس نیست یا عضویت این حساب فعال نشده است.'); });
-    else { setTeam(undefined); setReceipt(undefined); photoRequest.current++; }
+    else { setTeam(undefined); setReceipt(undefined); pending.current = undefined; photoRequest.current++; }
     return () => { current = false; };
   },[user,revision]);
   async function signIn(event:FormEvent<HTMLFormElement>) {
@@ -93,6 +93,8 @@ export function Team() {
       localStorage.setItem(preference, remember ? 'yes' : 'no');
       const {error:issue} = await client!.auth.signInWithPassword({email:String(form.get('email')),password:String(form.get('password'))});
       if(issue) setError('ورود ناموفق بود. ایمیل و گذرواژه را بررسی کن.');
+    } catch {
+      setError('ارتباط با دفتر مشترک برقرار نشد.');
     } finally { setBusy(false); }
   }
   async function add(event:FormEvent<HTMLFormElement>) {
@@ -105,11 +107,13 @@ export function Team() {
     try {
       const file = form.get('receipt');
       const photo = file instanceof File && file.size ? await receiptData(file) : null;
-      pending.current ??= crypto.randomUUID();
-      const {error:issue} = await client!.from('omivo_transactions').insert({
-        client_id:pending.current,kind:form.get('kind'),amount,occurred_on:day,
-        purpose:String(form.get('purpose')).trim(),merchant:String(form.get('merchant')).trim(),receipt:photo,
-      });
+      const entry = {
+        kind: form.get('kind'), amount, occurred_on: day,
+        purpose: String(form.get('purpose')).trim(), merchant: String(form.get('merchant')).trim(), receipt: photo,
+      };
+      const payload = JSON.stringify(entry);
+      if (pending.current?.payload !== payload) pending.current = { id: crypto.randomUUID(), payload };
+      const { error: issue } = await client!.from('omivo_transactions').insert({ ...entry, client_id: pending.current.id });
       if(issue && issue.code !== '23505') throw new Error('ثبت انجام نشد. اتصال و اطلاعات را بررسی کن و دوباره بزن.');
       pending.current=undefined;
       element.reset();setDay(today());setRevision(x=>x+1);
